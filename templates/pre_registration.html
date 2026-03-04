@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Pre-Registration | Course Selection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .container { padding-bottom: 120px; } 
+        .course-group { margin-bottom: 30px; border-bottom: 1px solid #333; padding-bottom: 15px; }
+        
+        /* Card Styling */
+        .course-card { 
+            background: #181b22; 
+            padding: 15px; 
+            border-radius: 10px; 
+            margin-bottom: 10px; 
+            border-left: 5px solid #444; 
+            transition: 0.3s;
+            cursor: pointer;
+            display: block;
+            position: relative;
+        }
+        
+        /* Selected State */
+        .course-card.selected { 
+            border-left-color: #2dd4a7; 
+            background: #1c2e2a; 
+        }
+
+        /* Prerequisite Blocked State */
+        .course-card.blocked {
+            opacity: 0.6;
+            border-left-color: #ef5350;
+            cursor: not-allowed;
+        }
+
+        .badge-prereq {
+            font-size: 0.75rem;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #ef5350;
+            color: white;
+            margin-left: 10px;
+        }
+
+        .footer-bar { 
+            position: fixed; 
+            bottom: 0; 
+            left: 0;
+            width: 100%; 
+            background: #111; 
+            padding: 20px; 
+            text-align: center; 
+            box-shadow: 0 -5px 15px rgba(0,0,0,0.5);
+            z-index: 1000;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+        }
+
+        .counter-box {
+            color: #2dd4a7;
+            font-weight: bold;
+            font-size: 1.2rem;
+        }
+
+        .btn-primary {
+            background: #2dd4a7;
+            color: #000;
+            padding: 12px 40px;
+            border: none;
+            border-radius: 25px;
+            font-weight: bold;
+            font-size: 1.1rem;
+            cursor: pointer;
+        }
+        
+        .btn-primary:disabled {
+            background: #444;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="goschool">
+    <div class="container">
+        <header style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+                <h1>Departmental Course Selection</h1>
+                <p>Welcome, <strong>{{ stu.name }}</strong> (ID: {{ stu.student_id }})</p>
+            </div>
+            <a href="{{ url_for('home') }}" style="color: #2dd4a7; text-decoration: none;">← Back to Dashboard</a>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="alert alert-{{ category }}" style="margin-bottom: 20px; padding: 10px; border-radius: 5px; background: #333; color: #fff;">
+                {{ message }}
+              </div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <form method="POST" id="regForm">
+            {% for course in courses %}
+            <div class="course-group">
+                <div style="display: flex; align-items: center;">
+                    <h3>{{ course.course_code }}: {{ course.course_name }}</h3>
+                    
+                    {% if course.prerequisite_id %}
+                        {% set prereq = course.prerequisite_code %} <span class="badge-prereq">Requires: {{ prereq }}</span>
+                    {% endif %}
+                </div>
+
+                {% for sec in course.sections %}
+                {% set is_blocked = False %}
+                <label class="course-card {% if is_blocked %}blocked{% endif %}" id="label-{{ sec.id }}">
+                    <input type="checkbox" name="selected_sections" value="{{ sec.id }}" 
+                           data-course="{{ course.course_code }}"
+                           data-time="{{ sec.start_time }}" 
+                           data-days="{{ sec.day_pattern }}"
+                           {% if is_blocked %} disabled {% endif %}
+                           onchange="handleSelection(this)">
+                    
+                    <strong>Section {{ sec.section_name }}</strong> | 
+                    <span class="days-tag" style="color: #2dd4a7;">{{ sec.day_pattern }}</span> | 
+                    <span>{{ sec.start_time }}</span> | 
+                    <small>Room: {{ sec.room_no }}</small>
+                    
+                    {% if is_blocked %}
+                        <div style="color: #ef5350; font-size: 0.8rem; margin-top: 5px;">
+                            ⚠️ Locked: Complete prerequisite first.
+                        </div>
+                    {% endif %}
+                </label>
+                {% endfor %}
+            </div>
+            {% endfor %}
+
+            <div class="footer-bar">
+                <div class="counter-box">
+                    Courses Selected: <span id="courseCount">0</span> / 5
+                </div>
+                <button type="submit" class="btn-primary" id="submitBtn">
+                    Confirm & Save Preferences
+                </button>
+            </div>
+        </form>
+    </div>
+
+    
+
+    <script>
+        function handleSelection(checkbox) {
+            const card = checkbox.parentElement;
+            const selected = document.querySelectorAll('input[name="selected_sections"]:checked');
+            
+            // 1. Check Course Limit
+            if (selected.length > 5) {
+                alert("You can only select a maximum of 5 courses.");
+                checkbox.checked = false;
+                return;
+            }
+
+            if (checkbox.checked) {
+                let currentDays = checkbox.getAttribute('data-days').split(/[-, ]+/);
+                let currentTime = checkbox.getAttribute('data-time');
+                let currentCourse = checkbox.getAttribute('data-course');
+
+                let conflict = false;
+
+                selected.forEach(other => {
+                    if (other !== checkbox) {
+                        // 2. Prevent selecting two sections of the SAME course
+                        if (other.getAttribute('data-course') === currentCourse) {
+                            alert("You have already selected a section for " + currentCourse);
+                            conflict = true;
+                        }
+
+                        // 3. Time Conflict Logic
+                        let otherDays = other.getAttribute('data-days').split(/[-, ]+/);
+                        let otherTime = other.getAttribute('data-time');
+                        const dayOverlap = currentDays.filter(day => otherDays.includes(day));
+                        
+                        if (dayOverlap.length > 0 && otherTime === currentTime) {
+                            alert(`Conflict! Same time as another course on: ${dayOverlap.join(', ')}`);
+                            conflict = true;
+                        }
+                    }
+                });
+
+                if (conflict) {
+                    checkbox.checked = false;
+                    card.classList.remove('selected');
+                } else {
+                    card.classList.add('selected');
+                }
+            } else {
+                card.classList.remove('selected');
+            }
+
+            // Update Counter
+            document.getElementById('courseCount').innerText = document.querySelectorAll('input[name="selected_sections"]:checked').length;
+        }
+
+        // Final Validation before submit
+        document.getElementById('regForm').onsubmit = function(e) {
+            const count = document.querySelectorAll('input[name="selected_sections"]:checked').length;
+            if (count < 1) {
+                alert("Please select at least 1 course.");
+                return false;
+            }
+        };
+    </script>
+</body>
+</html>

@@ -1,141 +1,179 @@
-# ga_optimizer.py
 import random
 from typing import Dict, List
 from data_models import Student, Section, Preference
 
-
 class GAOptimizer:
-    def __init__(self, sections: List[Section], preferences: Dict[str, Preference],
+    def __init__(self, sections: List[Section], prefs_map: Dict[str, Preference],
                  priomap: Dict[str, float], demand_weight: Dict[str, float]):
         """
-        Genetic Algorithm (GA) Optimizer for AI Class Scheduling.
-        ----------------------------------------------------------
-        sections: all available Section objects from DB
-        preferences: {student_id: Preference}
-        priomap: {student_id: priority weight (based on CGPA, payment, etc.)}
-        demand_weight: {course_id: predicted demand (from Random Forest)}
+        Initializes the Genetic Algorithm Optimizer with ML weights and Student Priorities.
         """
         self.sections = sections or []
-        self.preferences = preferences or {}
+        # CRITICAL FIX: Changed 'preferences' to 'prefs_map' to match your main_scheduler.py
+        self.prefs_map = prefs_map or {}
         self.priomap = priomap or {}
         self.demand_weight = demand_weight or {}
-        self.section_ids = [s.id for s in self.sections] if self.sections else []
+        
+        # Quick lookup for sections by ID
+        self.sec_by_id = {s.id: s for s in self.sections}
+        
+        # Group sections by course_id for smarter mutation
+        self.sections_by_course = {}
+        for s in self.sections:
+            if s.course_id not in self.sections_by_course:
+                self.sections_by_course[s.course_id] = []
+            self.sections_by_course[s.course_id].append(s)
 
     # ------------------------------------------------------
-    # 1️⃣ Generate Random Individual (Chromosome)
+    # Helper: Time to Minutes conversion
     # ------------------------------------------------------
-    def random_individual(self, students: List[Student]) -> Dict[str, int | None]:
-        """Randomly assign each student to a section (or None)."""
+    def _to_min(self, t_str: str) -> int:
+        try:
+            # Handles HH:MM format
+            h, m = map(int, str(t_str).strip().split(':'))
+            return h * 60 + m
+        except:
+            return 0
+
+    # ------------------------------------------------------
+    # 1) Generate Random Individual (Full Routine)
+    # ------------------------------------------------------
+    def random_individual(self, students: List[Student]) -> Dict[str, List[int]]:
         indiv = {}
-        if not self.section_ids:
-            return {s.student_id: None for s in students}  # no available sections
-
         for s in students:
-            # lower-priority students have a small chance to be unassigned
-            if self.priomap.get(s.student_id, 0) < 0 and random.random() < 0.3:
-                indiv[s.student_id] = None
+            pref = self.prefs_map.get(s.student_id)
+            if pref and pref.preferred_sections:
+                try:
+                    # Initialize student with their chosen preferences
+                    wanted_ids = [int(x.strip()) for x in str(pref.preferred_sections).split(",") if x.strip()]
+                    indiv[s.student_id] = wanted_ids
+                except ValueError:
+                    indiv[s.student_id] = []
             else:
-                indiv[s.student_id] = random.choice(self.section_ids)
+                indiv[s.student_id] = []
         return indiv
 
     # ------------------------------------------------------
-    # 2️⃣ Fitness Function
+    # 2) Fitness Function (Evaluates Schedule Quality)
     # ------------------------------------------------------
-    def fitness(self, indiv: Dict[str, int], students: List[Student]) -> float:
-        """Evaluate how good a schedule is based on preferences & priorities."""
+    def fitness(self, indiv: Dict[str, List[int]], students: List[Student]) -> float:
         if not indiv:
             return 0.0
 
-        score = 0.0
-        sec_by_id = {s.id: s for s in self.sections}
+        total_score = 0.0
 
-        for s in students:
-            sec_id = indiv.get(s.student_id)
-            if not sec_id or sec_id not in sec_by_id:
+        for stu in students:
+            assigned_ids = indiv.get(stu.student_id, [])
+            if not assigned_ids:
                 continue
-            sec = sec_by_id[sec_id]
-            pref = self.preferences.get(s.student_id)
 
-            # ---- Preference Matching Bonus ----
-            if pref:
-                preferred = set([x.strip() for x in (pref.preferred_sections or "").split(",") if x.strip()])
-                if sec.code in preferred:
-                    score += 2.0
-                # Time penalty (avoid morning)
-                if pref.time_pref == "avoid_08" and str(sec.start_time).startswith("08"):
-                    score -= 1.0
+            student_score = 0.0
+            day_schedule = {}
+            pref = self.prefs_map.get(stu.student_id)
+            
+            for sec_id in assigned_ids:
+                sec = self.sec_by_id.get(sec_id)
+                if not sec:
+                    continue
 
-            # ---- Student Priority Weight ----
-            score += 3.0 * self.priomap.get(s.student_id, 0.0)
+                # --- ML Demand Weighting ---
+                demand = self.demand_weight.get(sec.course_code, 1.0)
+                student_score += 5.0 * demand
 
-            # ---- Demand Weight Bonus ----
-            score += 0.1 * self.demand_weight.get(sec.course_id, 0.0)
+                # --- Constraint: Interval Time Conflict ---
+                days = str(sec.day_pattern).split('-')
+                s_start = self._to_min(sec.start_time)
+                s_end = self._to_min(sec.end_time)
+                
+                conflict_found = False
+                for day in days:
+                    day = day.strip()
+                    if day not in day_schedule:
+                        day_schedule[day] = []
+                    
+                    for (exist_start, exist_end) in day_schedule[day]:
+                        # Overlap Formula: (StartA < EndB) AND (EndA > StartB)
+                        if s_start < exist_end and s_end > exist_start:
+                            conflict_found = True
+                            break
+                    
+                    if conflict_found: break
+                    day_schedule[day].append((s_start, s_end))
 
-        return score
+                if conflict_found:
+                    student_score -= 500.0  # Heavy penalty for time conflicts
+                else:
+                    student_score += 20.0  # Reward for valid sections
+
+                # --- Preference Matching Reward ---
+                # Fixed: Removed time_pref crash. Rewards based on preferred_sections.
+                if pref and pref.preferred_sections:
+                    if str(sec.id) in str(pref.preferred_sections):
+                        student_score += 100.0  # High reward for user selection
+
+            # --- Priority: CGPA Weighting ---
+            priority = self.priomap.get(stu.student_id, 0.5)
+            total_score += student_score * (1.0 + priority)
+
+        return total_score
 
     # ------------------------------------------------------
-    # 3️⃣ Crossover Operator
+    # 3) Crossover (Mixing Parent Solutions)
     # ------------------------------------------------------
-    def crossover(self, p1: Dict[str, int], p2: Dict[str, int]) -> Dict[str, int]:
-        """Combine two parent schedules into a child."""
+    def crossover(self, p1: Dict[str, List[int]], p2: Dict[str, List[int]]) -> Dict[str, List[int]]:
         keys = list(p1.keys())
         if len(keys) < 2:
-            return p1.copy()  # not enough genes to crossover safely
+            return p1.copy()
 
-        child = {}
         cut = random.randint(1, len(keys) - 1)
+        child = {}
         for k in keys[:cut]:
-            child[k] = p1[k]
+            child[k] = list(p1[k])
         for k in keys[cut:]:
-            child[k] = p2[k]
+            child[k] = list(p2[k])
         return child
 
     # ------------------------------------------------------
-    # 4️⃣ Mutation Operator
+    # 4) Mutation (Smarter Section Swaps)
     # ------------------------------------------------------
-    def mutate(self, indiv: Dict[str, int], rate=0.1):
-        """Randomly change a student's section assignment."""
-        if not self.section_ids:
-            return
-        for k in list(indiv.keys()):
-            if random.random() < rate:
-                indiv[k] = random.choice(self.section_ids)
+    def mutate(self, indiv: Dict[str, List[int]], rate=0.1):
+        for stu_id, section_list in indiv.items():
+            if random.random() < rate and section_list:
+                idx = random.randrange(len(section_list))
+                current_sec = self.sec_by_id.get(section_list[idx])
+                
+                if current_sec and current_sec.course_id in self.sections_by_course:
+                    alternatives = self.sections_by_course[current_sec.course_id]
+                    if len(alternatives) > 1:
+                        new_sec = random.choice(alternatives)
+                        section_list[idx] = new_sec.id
 
     # ------------------------------------------------------
-    # 5️⃣ Run Genetic Algorithm
+    # 5) Run GA Engine
     # ------------------------------------------------------
-    def run(self, students: List[Student], generations=60, pop_size=30):
-        """
-        Run the Genetic Algorithm evolution process.
-        - Creates initial population
-        - Applies selection, crossover, and mutation
-        - Returns the best schedule (mapping of student → section_id)
-        """
+    def run(self, students: List[Student], generations=50, pop_size=20):
         if not students or not self.sections:
-            print("⚠️ GA skipped — no students or sections found.")
             return {}
 
-        # Initialize population
         population = [self.random_individual(students) for _ in range(pop_size)]
 
         for gen in range(generations):
+            # Sorting by fitness score
             population.sort(key=lambda ind: self.fitness(ind, students), reverse=True)
-            best_fit = self.fitness(population[0], students)
-            print(f"Generation {gen+1}/{generations} — Best fitness: {best_fit:.2f}")
-
-            next_gen = population[:2]  # elitism
+            
+            # Elitism: Keep the best 2 solutions
+            next_gen = population[:2]
 
             while len(next_gen) < pop_size:
-                # pick two parents from top 10
-                if len(population) < 2:
-                    break
-                p1, p2 = random.sample(population[:min(10, len(population))], 2)
-                child = self.crossover(p1, p2)
-                self.mutate(child, 0.15)
+                # Tournament style parent selection
+                parents = random.sample(population[:max(3, pop_size//2)], 2)
+                child = self.crossover(parents[0], parents[1])
+                self.mutate(child, rate=0.15)
                 next_gen.append(child)
 
             population = next_gen
+            
+            if (gen + 1) % 10 == 0:
+                print(f"   Generation {gen+1} | Best Global Fitness: {self.fitness(population[0], students):.2f}")
 
-        best = max(population, key=lambda ind: self.fitness(ind, students))
-        print("✅ GA completed successfully.")
-        return best
+        return populatio

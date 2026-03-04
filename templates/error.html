@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Error</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=2">
+  <style>
+    body {
+      background: #0f1115;
+      color: #e6e9ee;
+      font-family: 'Segoe UI', sans-serif;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .error-box {
+      background: #181b22;
+      padding: 40px;
+      border-radius: 20px;
+      width: 420px;
+      box-shadow: 0 10px 20px rgba(0,0,0,0.5);
+      text-align: center;
+    }
+
+    h1 {
+      color: #ef5350;
+      margin-bottom: 20px;
+    }
+
+    p {
+      margin-bottom: 20px;
+      color: #e6e9ee;
+    }
+
+    a {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 10px 20px;
+      background: #2dd4a7;
+      color: #000;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: bold;
+    }
+
+    a:hover {
+      background: #23b98c;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="error-box">
+    <h1>⚠ Error</h1>
+    <p>{{ message }}</p>
+
+    <a href="/login">Go Back</a>
+  </div>
+
+</body>
+</html>

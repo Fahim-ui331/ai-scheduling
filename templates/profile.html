@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ stu.name }} | AI Routine Designer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=3">
+    
+    <style>
+        :root {
+            --primary-color: #2dd4a7;
+            --dark-bg: #0f1116;
+            --card-bg: #1c1f26;
+            --text-main: #ffffff;
+        }
+
+        body {
+            background-color: var(--dark-bg);
+            color: var(--text-main);
+            font-family: 'Inter', 'Segoe UI', sans-serif;
+            margin: 0;
+            padding: 0;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+
+        .profile-header {
+            display: flex;
+            align-items: center;
+            background: var(--card-bg);
+            padding: 20px;
+            border-radius: 15px;
+            margin-bottom: 30px;
+            border: 1px solid #333;
+        }
+
+        .profile-img-container {
+            position: relative;
+            margin-right: 25px;
+        }
+
+        .profile-pic {
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 3px solid var(--primary-color);
+            background-color: #252a34;
+        }
+
+        .routine-editor-box {
+            background: var(--card-bg);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 15px 40px rgba(0,0,0,0.6);
+            border: 1px solid #444;
+        }
+
+        #routine-canvas {
+            background-color: #ffffff;
+            color: #333;
+            padding: 40px;
+            border-radius: 12px;
+            min-height: 500px;
+            background-size: cover;
+            background-position: center;
+            transition: all 0.3s ease;
+            position: relative;
+        }
+
+        .routine-overlay {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+
+        .editable-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+
+        .editable-table th, .editable-table td {
+            padding: 12px;
+            border: 1px solid #ddd;
+            text-align: left;
+        }
+
+        .editable-table th {
+            background: var(--primary-color);
+            color: #000;
+        }
+
+        [contenteditable="true"]:focus {
+            outline: 2px solid var(--primary-color);
+            background: rgba(45, 212, 167, 0.1);
+            border-radius: 4px;
+        }
+
+        .toolbar {
+            display: flex;
+            gap: 15px;
+            margin-top: 25px;
+            flex-wrap: wrap;
+            background: #252a34;
+            padding: 15px;
+            border-radius: 10px;
+            align-items: flex-end;
+        }
+
+        .btn-tool {
+            padding: 10px 18px;
+            border-radius: 6px;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+            transition: 0.2s;
+            font-size: 14px;
+        }
+
+        .btn-save { background: var(--primary-color); color: #000; }
+        .btn-conflict { background: #ff9800; color: #fff; }
+        .btn-home { background: #555; color: #fff; text-decoration: none; display: inline-block; }
+
+        .file-input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-size: 0.85em;
+        }
+
+        input[type="file"] {
+            font-size: 12px;
+            color: #ccc;
+        }
+
+        @media print {
+            .toolbar, .btn-home, .profile-header { display: none !important; }
+            body { background: white; }
+            .container { margin: 0; padding: 0; max-width: 100%; }
+            .routine-editor-box { border: none; box-shadow: none; background: white; padding: 0; }
+            #routine-canvas { padding: 0; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <a href="{{ url_for('home') }}" class="btn-tool btn-home">← Back to Dashboard</a>
+    
+    <div class="profile-header">
+        <div class="profile-img-container">
+            <img class="profile-pic" 
+                 src="{{ url_for('static', filename='profile/' + stu.student_id + '.jpg') }}" 
+                 onerror="this.onerror=null; this.src='https://ui-avatars.com/api/?name={{ stu.name }}&background=2dd4a7&color=fff&size=128'">
+        </div>
+        <div>
+            <h2 style="margin: 0;">{{ stu.name }}</h2>
+            <p style="color: #aaa; margin: 5px 0;">ID: {{ stu.student_id }} | Dept: {{ stu.department or 'Department' }}</p>
+            <span style="background: var(--primary-color); color: black; padding: 2px 8px; border-radius: 4px; font-size: 0.8em; font-weight: bold;">
+                CGPA: {{ "%.2f"|format(stu.cgpa) if stu.cgpa else "N/A" }}
+            </span>
+        </div>
+    </div>
+
+    <div class="routine-editor-box">
+        <h3 style="margin-top: 0; color: var(--primary-color);">AI Routine Designer (Editable)</h3>
+        <p style="font-size: 0.9em; color: #ccc;">Customize your schedule. Changes made here are for visual export only.</p>
+
+        <div id="routine-canvas">
+            <div class="routine-overlay">
+                <h2 contenteditable="true" style="text-align: center; margin-top: 0; letter-spacing: 1px;">CLASS ROUTINE - SPRING 2024</h2>
+                <p contenteditable="true" style="text-align: center; color: #666; font-weight: 500;">
+                    Student Name: {{ stu.name }} | ID: {{ stu.student_id }}
+                </p>
+                
+                <table class="editable-table">
+                    <thead>
+                        <tr>
+                            <th>Course Code</th>
+                            <th>Sec</th>
+                            <th>Day</th>
+                            <th>Time</th>
+                            <th>Room</th>
+                        </tr>
+                    </thead>
+                    <tbody id="routine-body">
+                        {% for a in assignments %}
+                        <tr>
+                            <td contenteditable="true"><strong>{{ a.section.course_code }}</strong></td>
+                            <td contenteditable="true">{{ a.section.section_name }}</td>
+                            <td contenteditable="true">{{ a.section.day_pattern }}</td>
+                            <td contenteditable="true">{{ a.section.start_time }} - {{ a.section.end_time }}</td>
+                            <td contenteditable="true">{{ a.section.room }}</td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="5" style="text-align:center; color:#999; padding: 40px;">
+                                No routine generated yet.<br>
+                                <small>Please complete registration and click "Run Generator" on the home page.</small>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="toolbar">
+            <div class="file-input-group">
+                <label><b>Canvas Background:</b></label>
+                <input type="file" id="bg-upload" accept="image/*">
+            </div>
+
+            <button class="btn-tool btn-conflict" onclick="checkConflicts()">AI Conflict Check</button>
+            <button class="btn-tool btn-save" onclick="window.print()">Export to PDF</button>
+            
+            <form action="{{ url_for('profile') }}" method="POST" enctype="multipart/form-data" style="margin-left: auto; display: flex; align-items: flex-end; gap: 10px;">
+                <div class="file-input-group">
+                    <label><b>Profile Photo:</b></label>
+                    <input type="file" name="photo" required>
+                </div>
+                <button type="submit" class="btn-tool btn-save">Upload</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 1. Canva-style Background Uploader
+    document.getElementById('bg-upload').addEventListener('change', function(e) {
+        const reader = new FileReader();
+        reader.onload = function(event) {
+            const canvas = document.getElementById('routine-canvas');
+            canvas.style.backgroundImage = `url(${event.target.result})`;
+            canvas.style.backgroundColor = 'transparent';
+        }
+        if (e.target.files[0]) {
+            reader.readAsDataURL(e.target.files[0]);
+        }
+    });
+
+    // 2. AI Manual Conflict Checker
+    function checkConflicts() {
+        const rows = document.querySelectorAll('#routine-body tr');
+        let schedule = [];
+        let conflictFound = false;
+
+        rows.forEach(row => {
+            const cells = row.querySelectorAll('td');
+            if(cells.length > 1) {
+                const day = cells[2].innerText.trim();
+                const time = cells[3].innerText.trim();
+                const course = cells[0].innerText.trim();
+                schedule.push({ course, day, time });
+            }
+        });
+
+        let messages = [];
+        for (let i = 0; i < schedule.length; i++) {
+            for (let j = i + 1; j < schedule.length; j++) {
+                // Simplified overlap check based on exact string match
+                if (schedule[i].day === schedule[j].day && schedule[i].time === schedule[j].time) {
+                    messages.push(`Conflict: ${schedule[i].course} and ${schedule[j].course} overlap on ${schedule[i].day} at ${schedule[i].time}`);
+                    conflictFound = true;
+                }
+            }
+        }
+
+        if (conflictFound) {
+            alert("⚠️ AI Warning:\n\n" + messages.join("\n"));
+        } else {
+            alert("✅ AI Validation:\n\nYour current routine layout is conflict-free!");
+        }
+    }
+</script>
+
+</body>
+</html>
