@@ -22,3 +22,4 @@ df.to_csv("rf_history_from_combined.csv", index=False)
 
 print("✅ Fixed and saved rf_history_from_combined.csv")
 print("After:", df.columns.tolist())
+ 

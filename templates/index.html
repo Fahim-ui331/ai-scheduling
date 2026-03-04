@@ -1,134 +1,200 @@
-<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=1.0">
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>AI-Based Class Schedule Generator</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <title>AI-Based Class Schedule Generator | Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=1.2">
+  <style>
+    /* Loading Spinner Styles */
+    .spinner {
+      display: inline-block;
+      width: 20px;
+      height: 20px;
+      border: 3px solid rgba(255,255,255,.3);
+      border-radius: 50%;
+      border-top-color: #64ffda;
+      animation: spin 1s ease-in-out infinite;
+      vertical-align: middle;
+      margin-right: 10px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    
+    .alert {
+      margin-top: 15px;
+      padding: 15px;
+      border-radius: 8px;
+      font-weight: bold;
+    }
+    .alert-danger { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+    .alert-success { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+
+    /* Department Badge Styles */
+    .dept-badge {
+        display: inline-block;
+        padding: 4px 10px;
+        background: #2dd4a7;
+        color: #000;
+        border-radius: 4px;
+        font-size: 0.85em;
+        font-weight: bold;
+        margin-top: 5px;
+    }
+    .btn-secondary {
+        background: #444;
+        color: white;
+        text-decoration: none;
+        padding: 10px 20px;
+        border-radius: 5px;
+        display: inline-block;
+        margin-top: 10px;
+        font-weight: bold;
+        transition: 0.3s;
+    }
+    .btn-secondary:hover { background: #666; }
+  </style>
 </head>
 
 <body class="goschool">
-  <header>
-    <div class="container">
-      <div class="nav-arrows">
-        <button onclick="window.location.href='{{ url_for(&quot;index&quot;) }}'" aria-label="Go Back">⬅</button>
-        <button onclick="history.forward()" aria-label="Go Forward">➡</button>
+<header>
+  <div class="container">
+    <div class="nav-arrows">
+      <button onclick="history.back()">⬅</button>
+      <button onclick="history.forward()">➡</button>
+    </div>
+
+    <h1 class="brand">AI-Based Class Schedule Generator</h1>
+
+    <nav>
+      <a href="{{ url_for('home') }}" class="active">Dashboard</a>
+      <a href="{{ url_for('profile') }}">Profile</a>
+      <a href="{{ url_for('logout') }}" style="color:#ef5350">Logout</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="container grid">
+    <section class="student-info">
+      <h2>Student Information</h2>
+      <div class="card">
+        <p><strong>Name:</strong> {{ stu.name }}</p>
+        <p><strong>ID:</strong> {{ stu.student_id }}</p>
+        
+        <p><strong>Department:</strong> 
+            <span class="dept-badge">
+                {% set dept_code = stu.student_id[:2] %}
+                {% if dept_code == '01' %} CSE (Computer Science & Engineering)
+                {% elif dept_code == '02' %} EEE (Electrical and Electronic Engineering)
+                {% elif dept_code == '11' %} Civil Engineering
+                {% elif dept_code == '21' %} BBA / Economics
+                {% elif dept_code == '25' %} Data Science
+                {% else %} Department Under Review {% endif %}
+            </span>
+        </p>
+        
+        <p><strong>CGPA:</strong> {{ stu.cgpa }}</p>
+        <p><strong>Status:</strong> 
+          {% if stu.payment_cleared and stu.evaluation_done %}
+            <span style="color:#52d373">✔ Eligible</span>
+          {% else %}
+            <span style="color:#ef5350">✘ Ineligible (Check Payment/Eval)</span>
+          {% endif %}
+        </p>
       </div>
 
-      <h1 class="brand"><span class="cap"></span> AI-Based Class Schedule Generator</h1>
-
-      <nav>
-        <a href="{{ url_for('index') }}" class="active">Dashboard</a>
-        <a href="{{ url_for('selected') }}" target="_blank">Select Schedule</a>
-        <a href="#">Profile</a>
-        <a href="#">Logout</a>
-      </nav>
-    </div>
-  </header>
-
-  <main>
-    <div class="container grid">
-      <!-- Student info / helper text -->
-      <section class="student-info">
-        <h2>Student Information</h2>
-        <div class="card" id="student-info-container">
-          <p>Use the generator below to create your AI-optimized schedule based on eligibility, CGPA, and preferences.</p>
+      <section class="pre-reg" style="margin-top: 20px;">
+        <h2>Trimester Pre-Registration</h2>
+        <div class="card">
+            <p>Before running the AI, you must select 4-5 courses for the upcoming trimester.</p>
+            <a href="{{ url_for('pre_registration') }}" class="btn-secondary">
+                📝 Select Departmental Courses
+            </a>
         </div>
+      </section>
 
-        <!-- Generator -->
-        <section class="schedule-selection">
-          <h2>Generate Schedule</h2>
-          <form id="generate-form">
-            <p>This will automatically assign eligible students to sections using Genetic Algorithm + Random Forest predictions.</p>
-            <button type="submit">🚀 Run Schedule Generator</button>
+      <section class="schedule-selection" style="margin-top: 20px;">
+        <h2>Generate Schedule</h2>
+        <div class="card">
+          <p>This process verifies your eligibility and AI optimizes your routine to be conflict-free.</p>
+          
+          <form action="{{ url_for('api_generate') }}" method="POST" onsubmit="showLoading()">
+            <button type="submit" id="genBtn" class="btn-primary" 
+                    {% if not stu.payment_cleared or not stu.evaluation_done %} disabled {% endif %}>
+              🚀 Run Schedule Generator
+            </button>
+            {% if not stu.payment_cleared or not stu.evaluation_done %}
+                <p style="color:#ef5350; font-size: 0.8em; margin-top: 10px;">
+                    * Generator disabled until Eligibility is met.
+                </p>
+            {% endif %}
           </form>
 
-          <div id="loading-message" style="display:none;margin-top:10px;">⏳ Generating schedule, please wait...</div>
-          <div id="result-message" style="margin-top:10px;"></div>
-        </section>
+          {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+              {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">
+                  {{ '❌' if category == 'danger' else '✅' }} {{ message }}
+                </div>
+              {% endfor %}
+            {% endif %}
+          {% endwith %}
 
-        <!-- Assigned Table -->
-        <section class="assigned-schedule">
-          <h2>Assigned Sections Overview</h2>
-          <table class="assigned-table">
-            <thead>
-              <tr>
-                <th>Student ID</th>
-                <th>Course ID</th>
-                <th>Assigned Section</th>
-                <th>Semester</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="assigned-table-body">
-              <tr><td colspan="5" style="text-align:center;">No schedules generated yet.</td></tr>
-            </tbody>
-          </table>
-        </section>
+          <div id="loading-spinner" style="display:none; margin-top:15px; color: #64ffda;">
+            <div class="spinner"></div> ⏳ AI is processing your departmental requirements...
+          </div>
+        </div>
       </section>
-    </div>
-  </main>
 
-  <footer>
-    <p>&copy; 2025 AI-Based Class Schedule Generator | United International University</p>
-  </footer>
-
-  <script>
-    // Call backend to generate schedule, then render + save to localStorage
-    document.getElementById("generate-form").addEventListener("submit", async function (e) {
-      e.preventDefault();
-
-      const loading = document.getElementById("loading-message");
-      const resultMsg = document.getElementById("result-message");
-      const tableBody = document.getElementById("assigned-table-body");
-
-      loading.style.display = "block";
-      resultMsg.textContent = "";
-      tableBody.innerHTML = "";
-
-      try {
-        // POST -> /api/generate (Flask)
-        const res = await fetch("/api/generate", { method: "POST" });
-        const data = await res.json();
-
-        loading.style.display = "none";
-
-        if (data.status === "ok" && data.assigned) {
-          // Save last assignments so selected.html can read them
-          localStorage.setItem("last_assignments", JSON.stringify(data.assigned));
-
-          resultMsg.innerHTML =
-            "<span style='color:#52d373;font-weight:bold;'>✅ Schedule generated successfully!</span>";
-
-          const rows = [];
-          for (const [studentId, section] of Object.entries(data.assigned)) {
-            rows.push(`
+      <section class="assigned-schedule" style="margin-top: 20px;">
+        <h2>Assigned Sections Overview</h2>
+        <table class="assigned-table">
+          <thead>
+            <tr>
+              <th>Course Code</th>
+              <th>Section</th>
+              <th>Time Slot</th>
+              <th>Room</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if assignments %}
+              {% for assign in assignments %}
               <tr>
-                <td>${studentId}</td>
-                <td>${section?.course_id ?? "N/A"}</td>
-                <td>${section?.section_code ?? "N/A"}</td>
-                <td>${section?.semester ?? "Spring2025"}</td>
-                <td>${section ? "Assigned" : "Not Assigned"}</td>
+                <td><strong>{{ assign.section.course_code }}</strong></td>
+                <td>{{ assign.section.section_name }}</td>
+                <td>{{ assign.section.day_pattern }} | {{ assign.section.start_time }}</td>
+                <td>{{ assign.section.room }}</td>
+                <td><span style="color:#52d373; font-weight:bold;">Assigned</span></td>
               </tr>
-            `);
-          }
-          tableBody.innerHTML = rows.join("") || "<tr><td colspan='5' style='text-align:center;'>No data.</td></tr>";
-        } else {
-          resultMsg.innerHTML =
-            "<span style='color:#ef5350;font-weight:bold;'>⚠️ No assignments returned.</span>";
-          tableBody.innerHTML =
-            "<tr><td colspan='5' style='text-align:center;'>No data available.</td></tr>";
-        }
-      } catch (err) {
-        console.error(err);
-        loading.style.display = "none";
-        resultMsg.innerHTML =
-          "<span style='color:#ef5350;font-weight:bold;'>❌ Error connecting to backend.</span>";
-        tableBody.innerHTML =
-          "<tr><td colspan='5' style='text-align:center;'>Error.</td></tr>";
-      }
-    });
-  </script>
+              {% endfor %}
+            {% else %}
+              <tr>
+                <td colspan="5" style="text-align:center; padding: 20px;">
+                  No schedule assigned yet. Please complete <b>Pre-Registration</b> and click <b>Run Generator</b>.
+                </td>
+              </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <p>&copy; 2026 AI-Based Class Schedule Generator | United International University</p>
+</footer>
+
+
+
+<script>
+  function showLoading() {
+    document.getElementById("genBtn").style.display = "none";
+    document.getElementById("loading-spinner").style.display = "block";
+  }
+</script>
+
 </body>
 </html>

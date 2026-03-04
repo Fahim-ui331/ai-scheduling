@@ -1,90 +1,108 @@
-# main_scheduler.py
-import pandas as pd
-from collections import defaultdict
-from database import init_db, SessionLocal, get_all_students, get_all_sections
-from eligibility_engine import make_eligibility_snapshot
-from prediction_engine import load_rf, train_rf, predict_demand
+from database import SessionLocal
+from data_models import Student, Section, Assignment, Preference, Course
 from ga_optimizer import GAOptimizer
-from constraint_solver import cp_refine_schedule
-from data_models import Assignment, Preference, Section
+from prediction_engine import get_all_demand_predictions
+from eligibility_engine import is_eligible
 
-def generate_schedule():
-    init_db()
+def generate_schedule(student_id=None):
+    """
+    Main logic to run the Genetic Algorithm for eligible students.
+    Handles Freshmen (GPA 0.0) with Default Blocks and 
+    Senior Students with AI Optimization.
+    """
     sess = SessionLocal()
-
-    students = get_all_students(sess)
-    sections = get_all_sections(sess)
-
-    # 1) Eligibility & priority
-    snap = make_eligibility_snapshot(sess)
-    eligible_students = [s for s in students if snap[s.student_id]["eligible"]]
-    priomap = {s.student_id: snap[s.student_id]["priority"] for s in eligible_students}
-
-    import pandas as pd
-    n = len(sections)
-    if n == 0:
-                raise ValueError("No sections found in database — please seed your data first.")
-
-    hist = pd.DataFrame({
-        "semester": ["Spring"] * n,
-        "course_id": [sec.course_id for sec in sections],
-        "enrollment": [min(45, sec.capacity if sec.capacity else 40) for sec in sections],
-        })
     try:
-        model = load_rf()
-    except:
-        model = train_rf(hist)
-    upcoming = pd.DataFrame({"semester":["Spring"]*len(sections), "course_id":[s.course_id for s in sections]})
-    demand_pred = predict_demand(model, upcoming)
-    demand_weight = {sec.course_id: float(d) for sec, d in zip(sections, demand_pred)}
+        # 1. Cleanup
+        if student_id:
+            stu = sess.query(Student).filter_by(student_id=student_id).first()
+            if stu:
+                sess.query(Assignment).filter_by(student_id=stu.id).delete()
+        else:
+            sess.query(Assignment).delete()
 
-    # 3) Preferences map
-    prefs = {p.student.student_id: p for p in sess.query(Preference).all()}
+        # 2. Gather Resources
+        sections = sess.query(Section).all()
+        if not sections:
+            print("❌ Error: No sections available in database.")
+            return
 
-    # 4) GA
-    ga = GAOptimizer(sections, prefs, priomap, demand_weight)
-    ga_solution = ga.run(eligible_students)
+        # 3. Process Students by Category
+        all_students = sess.query(Student).all()
+        ready_students = [] # For AI Optimization
+        automated_assignments = 0
 
-    # 5) CP refine/validate
-    repaired = cp_refine_schedule(eligible_students, sections, ga_solution)
+        print(f"🔍 Checking eligibility for {len(all_students)} students...")
 
-    # 6) Save Assignments
-    for stu in eligible_students:
-        sec_id = repaired.get(stu.student_id)
-        assign = Assignment(student=stu, section_id=sec_id, status="assigned" if sec_id else "not_assigned")
-        sess.add(assign)
-    sess.commit()
-    sess.close()
-    return repaired
+        for s in all_students:
+            if student_id and s.student_id != student_id:
+                continue
+            
+            # Check basic eligibility (Payment/Evaluation)
+            if not is_eligible(s):
+                print(f"⚠️ Skipping {s.name}: Ineligible (Check payment/eval).")
+                continue
 
-# Targeted re-optimization for affected students
-def run_dynamic_reoptimizer(affected_student_ids):
-    sess = SessionLocal()
-    students = [s for s in sess.query(Student).all() if s.student_id in affected_student_ids]
-    sections = sess.query(Section).all()
+            # --- UNIVERSITY CONTROL LOGIC ---
+            if s.cgpa == 0.0:
+                print(f"📘 Assigning Default Block to Freshman: {s.name}")
+                # Assign first 3 sections as a 'Default Block' for 1st Trimester
+                default_sections = sections[:3] 
+                for ds in default_sections:
+                    new_assign = Assignment(student_id=s.id, section_id=ds.id, is_ai_generated=False)
+                    sess.add(new_assign)
+                automated_assignments += 1
+            else:
+                # Only students with preferences can be optimized
+                p = sess.query(Preference).filter_by(student_id=s.id).first()
+                if p:
+                    print(f"🧠 Adding to AI Queue: {s.name} (Merit: {s.cgpa})")
+                    ready_students.append(s)
+                else:
+                    print(f"⚠️ Skipping {s.name}: No preferences found.")
 
-    # simple: unassign their current sections first
-    for a in sess.query(Assignment).all():
-        if a.student.student_id in affected_student_ids:
-            a.section_id = None
-            a.status = "not_assigned"
-    sess.commit()
+        # 4. Run AI for Merit-Based Students
+        best_solution = {}
+        if ready_students:
+            # Map Preferences and Priorities for GA
+            prefs_map = {s.student_id: sess.query(Preference).filter_by(student_id=s.id).first() for s in ready_students}
+            prio_map = {s.student_id: (s.cgpa / 4.0) for s in ready_students}
+            
+            print("🧠 ML Engine: Calculating course demand weights...")
+            try:
+                demand_weights = get_all_demand_predictions()
+            except:
+                demand_weights = {}
 
-    # reuse GA lightly with only affected students
-    snap = make_eligibility_snapshot(sess)
-    priomap = {s.student_id: snap[s.student_id]["priority"] for s in students}
-    prefs = {p.student.student_id: p for p in sess.query(Preference).filter(Preference.student_id.in_([s.id for s in students]))}
-    demand_weight = defaultdict(float)  # keep neutral
+            ga = GAOptimizer(sections, prefs_map, prio_map, demand_weight=demand_weights)
+            print(f"🚀 AI Optimizer: Processing {len(ready_students)} students...")
+            best_solution = ga.run(ready_students)
 
-    from ga_optimizer import GAOptimizer
-    ga = GAOptimizer(sections, prefs, priomap, demand_weight)
-    sol = ga.run(students, generations=20, pop_size=20)
-    repaired = cp_refine_schedule(students, sections, sol)
+            # 5. Save AI Results
+            for student_uid, section_ids in best_solution.items():
+                stu_rec = sess.query(Student).filter_by(student_id=student_uid).first()
+                if stu_rec and section_ids:
+                    # Ensure section_ids is a list
+                    if isinstance(section_ids, str):
+                        section_ids = [sid.strip() for sid in section_ids.split(',') if sid.strip()]
+                    elif not isinstance(section_ids, list):
+                        section_ids = [section_ids]
+                    
+                    for sid in section_ids:
+                        new_assign = Assignment(student_id=stu_rec.id, section_id=int(sid), is_ai_generated=True)
+                        sess.add(new_assign)
 
-    for stu in students:
-        sec_id = repaired.get(stu.student_id)
-        a = Assignment(student=stu, section_id=sec_id, status="assigned" if sec_id else "not_assigned")
-        sess.add(a)
-    sess.commit()
-    sess.close()
-    return repaired
+        sess.commit()
+        print("-" * 30)
+        print(f"✅ PROCESS COMPLETE")
+        print(f"   - Freshmen (Default): {automated_assignments}")
+        print(f"   - Seniors (AI Optimized): {len(best_solution)}")
+        print("-" * 30)
+
+    except Exception as e:
+        sess.rollback()
+        print(f"❌ Scheduler Crash: {str(e)}")
+    finally:
+        sess.close()
+
+if __name__ == "__main__":
+    generate_schedule()
